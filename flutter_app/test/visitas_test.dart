@@ -195,6 +195,33 @@ void main() {
         reason: 'el grupo toma el color del nivel más alto de sus lugares');
   });
 
+  for (final quieto in [false, true]) {
+    testWidgets('mapa: el halo de los grupos titila unas veces y queda quieto${quieto ? ' (con «reducir animaciones», nunca)' : ''}',
+        (tester) async {
+      await tester.pumpWidget(MaterialApp(
+        theme: temaMaterna(),
+        home: MediaQuery(
+          data: MediaQueryData(disableAnimations: quieto, size: const Size(400, 800)),
+          child: Scaffold(body: SizedBox(width: 400, child: MapaMaterna(geografia: geo, puntos: puntosDe([...guajira, ...lejos])))),
+        ),
+      ));
+      await tester.pump();
+      final halo = find.byKey(const Key('mapa-halo'));
+      expect(halo, findsWidgets, reason: 'con todo el mapa a la vista hay grupos con halo');
+      Color relleno() => (tester.widget<Container>(halo.first).decoration! as BoxDecoration).color!;
+      final enReposo = relleno().a;
+      await tester.pump(const Duration(milliseconds: 600));
+      if (quieto) {
+        expect(relleno().a, closeTo(enReposo, 1e-6));
+        expect(tester.hasRunningAnimations, isFalse);
+      } else {
+        expect(relleno().a, greaterThan(enReposo + 0.05), reason: 'el sombreado se intensifica');
+        await tester.pumpAndSettle(); // termina: no es infinito
+        expect(relleno().a, closeTo(0.18, 0.01), reason: 'vuelve a su tono normal');
+      }
+    });
+  }
+
   testWidgets('mapa: etiqueta al tocar cualquier marcador, una sola a la vez, y «Acercar» separa el grupo', (tester) async {
     final puntos = puntosDe([...guajira, ...lejos]);
     PuntoMapa? tocado;
@@ -350,15 +377,25 @@ void main() {
     await esperar(tester);
     expect(find.byKey(Key('sin-localizar-${alto.id}')), findsOneWidget, reason: 'sigue pendiente, marcada');
 
-    // ✓: sale de pendientes; «Deshacer» la devuelve tal como estaba
-    await tocar(tester, find.byKey(Key('visitada-${alto.id}')));
-    await esperar(tester);
+    // ✓: sale de pendientes; «Deshacer» la devuelve tal como estaba. Sin esperar a que todo se asiente: el halo del
+    // mapa titila unos segundos y el aviso de «Deshacer» dura 5 (hay que verlo y tocarlo antes de que se vaya)
+    Future<void> esperarPoco() async {
+      for (var i = 0; i < 3; i++) {
+        await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 80)));
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+    }
+
+    await tester.ensureVisible(find.byKey(Key('visitada-${alto.id}')));
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.byKey(Key('visitada-${alto.id}')));
+    await esperarPoco();
     expect(find.text('1 gestante pendiente'), findsOneWidget);
     expect(find.text('Visitadas: 1 de 2'), findsOneWidget);
     // el aviso con «Deshacer» se va solo a los 5 segundos
     final aviso = tester.widget<SnackBar>(find.byType(SnackBar));
     expect((aviso.duration, aviso.persist), (const Duration(seconds: 5), false));
-    await tocar(tester, find.text('Deshacer'));
+    await tester.tap(find.text('Deshacer'));
     await esperar(tester);
     expect(find.text('2 gestantes pendientes'), findsOneWidget);
     expect(find.byKey(Key('sin-localizar-${alto.id}')), findsOneWidget, reason: 'deshacer restaura el estado anterior');
