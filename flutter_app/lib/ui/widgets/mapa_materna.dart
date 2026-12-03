@@ -138,16 +138,43 @@ class MapaMaterna extends StatefulWidget {
   State<MapaMaterna> createState() => _EstadoMapa();
 }
 
-class _EstadoMapa extends State<MapaMaterna> with SingleTickerProviderStateMixin {
+class _EstadoMapa extends State<MapaMaterna> with TickerProviderStateMixin {
   final _control = MapController();
   late final AnimationController _vuelo;
   VoidCallback? _pasoVuelo;
+
+  /// El relleno del halo de los grupos titila unas veces al abrir o filtrar el mapa y luego queda quieto (como los
+  /// demás pulsos de la app: no distrae para siempre); con «reducir animaciones», quieto desde el principio.
+  static const _titileos = 8;
+  late final AnimationController _brillo;
+  var _cuentaBrillo = 0;
+  var _brilloIniciado = false;
 
   @override
   void initState() {
     super.initState();
     _vuelo = AnimationController(vsync: this, duration: const Duration(milliseconds: 420));
+    _brillo = AnimationController(vsync: this, duration: const Duration(milliseconds: 850), value: 1)
+      ..addStatusListener((estado) {
+        if (estado == AnimationStatus.dismissed) {
+          if (++_cuentaBrillo < _titileos) {
+            _brillo.forward();
+          } else {
+            _brillo.value = 1; // termina en su tono normal
+          }
+        } else if (estado == AnimationStatus.completed && _cuentaBrillo < _titileos) {
+          _brillo.reverse();
+        }
+      });
     widget.control?._estado = this;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_brilloIniciado) return;
+    _brilloIniciado = true;
+    if (!MediaQuery.of(context).disableAnimations) _brillo.reverse();
   }
 
   @override
@@ -177,6 +204,7 @@ class _EstadoMapa extends State<MapaMaterna> with SingleTickerProviderStateMixin
   void dispose() {
     if (widget.control?._estado == this) widget.control!._estado = null;
     _vuelo.dispose();
+    _brillo.dispose();
     super.dispose();
   }
 
@@ -398,11 +426,20 @@ class _EstadoMapa extends State<MapaMaterna> with SingleTickerProviderStateMixin
             builder: (context, escala, hijo) => Transform.scale(scale: escala, child: hijo),
             child: Stack(alignment: Alignment.center, children: [
               if (!g.esLugar)
-                Container(
-                  width: d + 2 * halo,
-                  height: d + 2 * halo,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: color.withValues(alpha: .18),
-                      border: Border.all(color: color.withValues(alpha: .35), width: 1.5)),
+                // el borde del halo queda fijo; lo que titila es su relleno (el sombreado)
+                AnimatedBuilder(
+                  animation: _brillo,
+                  builder: (context, _) => Container(
+                    key: const Key('mapa-halo'),
+                    width: d + 2 * halo,
+                    height: d + 2 * halo,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      // en reposo (valor 1) el tono de siempre (.18); al titilar se intensifica hasta .40
+                      color: color.withValues(alpha: .40 - .22 * Curves.easeInOut.transform(_brillo.value)),
+                      border: Border.all(color: color.withValues(alpha: .35), width: 1.5),
+                    ),
+                  ),
                 ),
               AnimatedContainer(
                 key: nivel == 2 ? const Key('mapa-alto') : null,
